@@ -29,9 +29,14 @@ flutter run -d macos   # or linux / windows
 ```
 
 `flutter create .` is only needed once, and it does not touch `lib/` or
-overwrite `pubspec.yaml`'s dependencies. The generated platform folders are
-gitignored by default; drop those lines from `.gitignore` if you'd rather
-commit them.
+overwrite `pubspec.yaml`. It does drop a boilerplate `test/widget_test.dart`
+(the counter-app test) that has nothing to do with this project — delete it.
+The generated platform folders are gitignored by default; drop those lines from
+`.gitignore` if you'd rather commit them.
+
+Verified against Flutter 3.44.9 / Dart 3.12.2, resolving Flame 1.38.0 and
+flame_audio 2.12.2: `flutter analyze` clean, all tests green, `flutter build web`
+succeeds, and the game plays in a browser with tap and keyboard input.
 
 Tests:
 
@@ -41,6 +46,10 @@ flutter test
 
 `test/beat_clock_test.dart` covers the timing core — beats per interval,
 long-run drift, catch-up after a long frame, and tap-window measurement.
+`test/game_smoke_test.dart` boots a real game and steps a real loop through
+spawning, scoring, collisions, game over, the input lock and a clean restart,
+rendering each screen onto a throwaway canvas along the way. Neither needs a
+display or any assets.
 
 **Controls:** tap / click anywhere, or `Space` / `↑` / `Enter` on desktop.
 One verb, in every state: start, hop, restart.
@@ -203,7 +212,8 @@ lib/
     obstacle_spawner.dart         beat -> obstacles
     hud.dart                      score, lives, beat grid, menu, game over
 test/
-  beat_clock_test.dart
+  beat_clock_test.dart          timing guarantees of the metronome
+  game_smoke_test.dart          drives a real game loop end to end
 ```
 
 ### Design notes

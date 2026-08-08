@@ -27,6 +27,14 @@ class OceanBackground extends Component with HasGameReference<TidalGame> {
 
   double _time = 0.0;
 
+  /// Distance the world has travelled past the boat, in pixels.
+  ///
+  /// Every wave layer is a function of `x + _scroll * parallax`, which is what
+  /// makes the sea translate *leftward* at exactly the speed hazards approach.
+  /// Deriving it from the world speed rather than from a constant means the
+  /// water speeds up with the tempo automatically.
+  double _scroll = 0.0;
+
   /// Extra swell amplitude from the beat, 0..1. Eased rather than snapped so
   /// the water swells and settles instead of twitching.
   double _beatSwell = 0.0;
@@ -41,6 +49,7 @@ class OceanBackground extends Component with HasGameReference<TidalGame> {
   @override
   void update(double dt) {
     _time += dt;
+    _scroll += game.worldScrollSpeed * dt;
     final target = game.beatClock.pulse(sharpness: 3.2);
     // Attack fast, release slow: the swell lifts on the beat and eases back.
     final rate = target > _beatSwell ? 18.0 : 4.5;
@@ -49,35 +58,45 @@ class OceanBackground extends Component with HasGameReference<TidalGame> {
 
   /// Y of the water surface at horizontal position [x].
   ///
-  /// Two summed sines of different wavelength and drift, so it reads as a swell
-  /// rather than one mechanical ripple, plus a beat-driven amplitude term.
-  double surfaceYAt(double x, [double? t]) {
-    final time = t ?? _time;
+  /// Two summed sines of different wavelength, both carried leftward by
+  /// [_scroll], plus a beat-driven amplitude term. Both components must drift
+  /// the *same* way: a `sin(kx - wt)` term travels rightward, and mixing one in
+  /// cancels the sense of travel until the boat looks like it is bobbing on the
+  /// spot rather than sailing.
+  double surfaceYAt(double x) {
     final s = game.uiScale;
     final amp = 1.0 + _beatSwell * 0.35 + intensity * 0.5;
+    final sx = x + _scroll;
     return _waterlineY +
-        10.0 * s * amp * math.sin(x * 0.011 + time * 1.6) +
-        5.0 * s * amp * math.sin(x * 0.023 - time * 2.3);
+        10.0 * s * amp * math.sin(sx * 0.011) +
+        5.0 * s * amp * math.sin(sx * 0.023 + _time * 1.1);
   }
 
   /// Slope of the surface, used to tilt the boat with the swell.
   double surfaceSlopeAt(double x) =>
       (surfaceYAt(x + 4.0) - surfaceYAt(x - 4.0)) / 8.0;
 
+  /// Parallax factors: the far horizon barely moves, the near water rushes.
+  /// This depth difference is most of what sells forward travel.
+  static const double _farParallax = 0.28;
+  static const double _midParallax = 0.58;
+
   double _farSurfaceYAt(double x) {
     final s = game.uiScale;
+    final sx = x + _scroll * _farParallax;
     return _waterlineY -
         36.0 * s +
-        14.0 * s * math.sin(x * 0.007 + _time * 0.9) +
-        6.0 * s * math.sin(x * 0.017 + _time * 1.3);
+        14.0 * s * math.sin(sx * 0.007) +
+        6.0 * s * math.sin(sx * 0.017 + _time * 0.5);
   }
 
   double _midSurfaceYAt(double x) {
     final s = game.uiScale;
+    final sx = x + _scroll * _midParallax;
     return _waterlineY -
         16.0 * s +
-        11.0 * s * math.sin(x * 0.009 - _time * 1.2) +
-        4.0 * s * math.sin(x * 0.019 + _time * 1.7);
+        11.0 * s * math.sin(sx * 0.009) +
+        4.0 * s * math.sin(sx * 0.019 + _time * 0.8);
   }
 
   Path _wavePath(double Function(double) yAt, double w, double h) {
@@ -205,18 +224,27 @@ class OceanBackground extends Component with HasGameReference<TidalGame> {
     canvas.drawPath(path, paint);
   }
 
+  /// Foam flecks on the near water.
+  ///
+  /// These are the only individually trackable features on the surface, so they
+  /// carry most of the sense of speed - which is exactly why they must travel
+  /// *leftward* (subtracting the scroll) at the world's own speed. Rows nearer
+  /// the bottom of the screen are nearer the viewer and scroll faster.
   void _paintSparkle(Canvas canvas, double w) {
     final paint = Paint()..color = foamA(0.24);
-    final drift = _time * (26.0 + intensity * 60.0);
-    for (int i = 0; i < 16; i++) {
-      final x = ((i * 137.0) + drift) % (w + 60.0) - 30.0;
-      if (x < 0 || x > w) continue;
-      final y = surfaceYAt(x) + (14.0 + (i % 5) * 13.0) * game.uiScale;
+    final s = game.uiScale;
+    for (int i = 0; i < 22; i++) {
+      final row = i % 5;
+      final parallax = 0.75 + row * 0.16;
+      final span = w + 80.0;
+      final x = ((i * 113.0) - _scroll * parallax) % span - 40.0;
+      if (x < -20 || x > w + 20) continue;
+      final y = surfaceYAt(x) + (12.0 + row * 14.0) * s;
       canvas.drawOval(
         Rect.fromCenter(
           center: Offset(x, y),
-          width: 12 * game.uiScale,
-          height: 2.5 * game.uiScale,
+          width: (9.0 + row * 2.5) * s,
+          height: 2.4 * s,
         ),
         paint,
       );

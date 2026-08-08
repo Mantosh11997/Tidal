@@ -157,6 +157,19 @@ class TidalGame extends FlameGame with HasCollisionDetection {
 
   int get bestScoreForDisplay => math.max(settings.bestScore, score.score);
 
+  /// How fast the world travels past the boat, in pixels per second.
+  ///
+  /// Derived from the same three numbers the spawner uses - the distance a
+  /// hazard covers, the beats it is given to cover it, and the current beat
+  /// interval - so the ocean scrolls at *exactly* the speed hazards approach,
+  /// and speeds up with the tempo without a second constant to keep in sync.
+  double get worldScrollSpeed {
+    final beats = currentLevel.leadBeats + GameConfig.arrivalOffsetBeats;
+    final from = playfield.right + GameConfig.spawnMargin * uiScale;
+    final to = boat?.restX ?? playfield.left + playfield.width * GameConfig.boatXFactor;
+    return (from - to) / (beats * beatClock.interval);
+  }
+
   /// The label shown during the countdown, or null once it is over.
   String? get countdownLabel {
     final beat = beatClock.beat;
@@ -180,10 +193,17 @@ class TidalGame extends FlameGame with HasCollisionDetection {
 
     gameLayer = PositionComponent(priority: 0);
     worldLayer = WorldLayer();
+
+    // Order matters. Components update in the order they were added, and
+    // hazards, the ocean scroll and the HUD are all functions of the clock's
+    // beat position - so the clock has to advance first. Adding it after the
+    // world would leave everything it drives reading a one-frame-old position,
+    // a systematic ~16ms lag between the music and the level.
+    await addAll(<Component>[beatClock, spawner]);
     await add(gameLayer);
     await gameLayer.addAll(<Component>[ocean, worldLayer]);
     await worldLayer.addAll(<Component>[particles, popups]);
-    await addAll(<Component>[beatClock, spawner, hud]);
+    await add(hud);
 
     beatClock.addBeatListener(_onBeat);
     beatClock.addBarListener(_onBar);

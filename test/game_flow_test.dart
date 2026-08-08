@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flame/components.dart' show Vector2;
 import 'package:flutter/painting.dart' show EdgeInsets;
 import 'package:flutter_test/flutter_test.dart';
@@ -103,6 +105,50 @@ void main() {
         closeTo(1.0, 0.06),
         reason: 'the hop is a musical unit, not an arbitrary arc',
       );
+    });
+
+    gameTest('a hop carries the boat forward and back to the line',
+        (game) async {
+      game.startRun();
+      await tickToBeat(game, 5.0);
+      final boat = game.boat!;
+      final line = boat.restX;
+      expect(boat.position.x, closeTo(line, 0.01));
+
+      game.handleTap();
+      // Sample the arc. The boat must genuinely travel forward, or a hop reads
+      // as bouncing on the spot.
+      var furthest = 0.0;
+      var guard = 0;
+      while (!boat.onWater) {
+        game.update(1 / 240);
+        await game.ready();
+        furthest = math.max(furthest, boat.position.x - line);
+        if (++guard > 10000) fail('the boat never landed');
+      }
+
+      expect(
+        furthest,
+        greaterThan(GameConfig.hopApex * GameConfig.hopForwardLunge * 0.8),
+        reason: 'the hop must visibly move forward',
+      );
+      expect(
+        boat.position.x,
+        closeTo(line, 0.5),
+        reason: 'and must land back on the line hazards are aimed at',
+      );
+    });
+
+    gameTest('the boat is on its line at the launch frame', (game) async {
+      // The forward surge must be zero at launch: an incoming hazard is only a
+      // few pixels away at that moment, and any offset would clip it.
+      game.startRun();
+      await tickToBeat(game, 5.0);
+      final boat = game.boat!;
+      final line = boat.restX;
+      game.handleTap();
+      game.update(1 / 600);
+      expect(boat.position.x - line, lessThan(2.0));
     });
 
     gameTest('a tap while airborne is ignored, not punished', (game) async {
@@ -405,6 +451,43 @@ void main() {
         lessThanOrEqualTo(baseline),
         reason: 'six runs must not leave a component behind',
       );
+    });
+  });
+
+  group('World motion', () {
+    gameTest('the ocean scrolls at the speed hazards approach', (game) async {
+      game.startRun();
+      await tickToBeat(game, 5.0);
+
+      final hazard = Obstacle(
+        kind: ObstacleKind.rock,
+        spawnBeat: game.beatClock.position,
+        arrivalBeat: game.beatClock.position + 4.5,
+        spawnX: game.playfield.right + 70,
+        arrivalX: game.boat!.restX,
+        scale: game.uiScale,
+      );
+      await game.worldLayer.add(hazard);
+      await game.ready();
+
+      final before = hazard.position.x;
+      await tick(game, 0.25);
+      final hazardSpeed = (before - hazard.position.x) / 0.25;
+
+      expect(
+        game.worldScrollSpeed,
+        closeTo(hazardSpeed, hazardSpeed * 0.06),
+        reason: 'water and hazards must travel together, or the sea reads as '
+            'standing still while the world slides past',
+      );
+    });
+
+    gameTest('the world speeds up with the tempo', (game) async {
+      game.startRun();
+      await tickToBeat(game, 5.0);
+      final slow = game.worldScrollSpeed;
+      game.beatClock.bpm = game.beatClock.bpm * 1.5;
+      expect(game.worldScrollSpeed, closeTo(slow * 1.5, slow * 0.02));
     });
   });
 

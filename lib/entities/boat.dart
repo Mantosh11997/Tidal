@@ -63,6 +63,11 @@ class Boat extends PositionComponent
   double _wakeAccumulator = 0.0;
   double _spinRate = 0.0;
 
+  /// Seconds into the current hop, and how long that hop lasts. Used to shape
+  /// the forward surge; the vertical motion is pure physics.
+  double _hopElapsed = 0.0;
+  double _hopDuration = 1.0;
+
   /// Where the boat sits horizontally. Read by the spawner, since every hazard
   /// is aimed at exactly this x.
   double get restX => game.playfield.left + game.playfield.width * GameConfig.boatXFactor;
@@ -70,6 +75,19 @@ class Boat extends PositionComponent
   /// Y of the boat's centre when riding the swell.
   double get restY =>
       game.ocean.surfaceYAt(position.x) - size.y / 2 + GameConfig.boatDraft * game.uiScale;
+
+  /// Forward offset from [restX] at this point in the hop.
+  ///
+  /// sin(pi * t) is zero at both ends, so the boat is back on the line hazards
+  /// are aimed at whenever it is at water level.
+  double get _lunge {
+    if (onWater || dying) return 0.0;
+    final t = (_hopElapsed / _hopDuration).clamp(0.0, 1.0);
+    return math.sin(math.pi * t) *
+        GameConfig.hopForwardLunge *
+        GameConfig.hopApex *
+        game.uiScale;
+  }
 
   @override
   Future<void> onLoad() async {
@@ -97,6 +115,8 @@ class Boat extends PositionComponent
     velocityY = -derived.velocity;
     onWater = false;
     _stretch = 1.0;
+    _hopElapsed = 0.0;
+    _hopDuration = game.beatClock.interval;
     game.particles.emitWake(
       Offset(position.x, game.ocean.surfaceYAt(position.x)),
       strength: 1.4,
@@ -130,7 +150,6 @@ class Boat extends PositionComponent
       if (_stretch.abs() < 0.01) _stretch = 0.0;
     }
     _bob += dt;
-    position.x = restX;
 
     if (dying) {
       _updateDying(dt);
@@ -138,17 +157,24 @@ class Boat extends PositionComponent
     }
 
     if (onWater) {
+      position.x = restX;
       position.y = restY;
       velocityY = 0.0;
       _emitIdleWake(dt);
     } else {
+      _hopElapsed += dt;
+      // Surge forward through the arc, so a hop reads as travelling rather
+      // than as bouncing on the spot.
+      position.x = restX + _lunge;
       velocityY += _gravity * dt;
       position.y += velocityY * dt;
       final rest = restY;
       // Only re-attach while descending, so the launch frame cannot instantly
       // re-ground the boat.
       if (velocityY >= 0 && position.y >= rest) {
-        position.y = rest;
+        position
+          ..x = restX
+          ..y = rest;
         velocityY = 0.0;
         onWater = true;
         _stretch = -0.8;

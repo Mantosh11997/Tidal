@@ -62,6 +62,17 @@ class GameConfig {
   /// Boat's horizontal position as a fraction of the playable width.
   static const double boatXFactor = 0.26;
 
+  /// How far forward the boat surges mid-hop, as a fraction of [hopApex].
+  ///
+  /// The offset follows sin(pi * t): zero at launch, peak at the apex, zero
+  /// again on landing. That shape is deliberate. The boat is at its resting x
+  /// at exactly the two moments that matter - the launch frame, when an
+  /// incoming hazard is only a few pixels away and any forward motion would
+  /// clip it, and the landing frame, when it must be back on the line hazards
+  /// are aimed at. In between it is over a hundred pixels in the air, where a
+  /// horizontal offset cannot touch anything.
+  static const double hopForwardLunge = 0.32;
+
   /// How deep the hull sits below the wave surface at rest.
   static const double boatDraft = 7.0;
 

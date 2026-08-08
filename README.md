@@ -104,6 +104,29 @@ beat and whose apex is `hopApex` gives `g = 8·apex/T²` and `v = 4·apex/T`. So
 Tapping on the beat is therefore both the *musical* action and the *correct*
 action. That equivalence is the whole game.
 
+The hop also surges forward through the arc, following `sin(pi * t)` — zero at
+launch, peak at the apex, zero again on landing. The shape is deliberate: the
+boat is on its resting line at exactly the two moments that matter, the launch
+frame (when an incoming hazard is only a few pixels away and any forward motion
+would clip it) and the landing frame (when it must be back on the line hazards
+are aimed at). In between it is over a hundred pixels up, where a horizontal
+offset cannot touch anything.
+
+### The sea has to move too
+
+The boat holds a fixed x and the world travels past it, which only reads as
+*sailing* if the water actually moves. `OceanBackground` carries every wave
+layer by a `_scroll` distance derived from `TidalGame.worldScrollSpeed` — the
+same distance, lead beats and beat interval the spawner uses — so the sea
+translates at exactly the speed hazards approach, and speeds up with the tempo
+on its own. Layers scroll at 0.28 / 0.58 / 1.0 of that speed for parallax, and
+the foam flecks, which are the only individually trackable features on the
+surface, scroll fastest of all.
+
+One thing to watch if you edit the wave maths: `sin(kx + wt)` travels *leftward*
+and `sin(kx - wt)` travels *rightward*. Mixing the two cancels the sense of
+travel, and the boat starts to look like it is bouncing on the spot.
+
 ### 3. Some beats want you to hold still
 
 Overhead barriers hang in the airspace a hop passes through. On those beats,

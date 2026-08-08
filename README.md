@@ -51,6 +51,51 @@ spawning, scoring, collisions, game over, the input lock and a clean restart,
 rendering each screen onto a throwaway canvas along the way. Neither needs a
 display or any assets.
 
+---
+
+## Building an APK
+
+`.github/workflows/build-apk.yml` builds an installable Android APK on every
+push to `main`/`master`/`claude/**`, on pull requests, and on demand from the
+**Actions** tab (*Build APK* → *Run workflow*). Download it from the
+**Artifacts** section of the finished run — the job summary shows its size and
+the commit it came from.
+
+The workflow runs `flutter create . --platforms=android` before building,
+because this repo tracks `lib/` and `pubspec.yaml` only. That means CI builds
+from the same starting point a fresh clone gets, but it also means anything you
+customise under `android/` locally would be overwritten on the next run. It
+gates the build on `flutter analyze` and `flutter test`, and passes the run
+number as `--build-number` so successive APKs have increasing version codes.
+
+Locally, once you have the Android SDK and `flutter create . --platforms=android`:
+
+```bash
+flutter build apk --release                 # one universal APK
+flutter build apk --release --split-per-abi  # smaller, one per architecture
+# -> build/app/outputs/flutter-apk/app-release.apk
+```
+
+### About signing
+
+The Flutter Android template signs release builds with the **debug keystore**
+(`signingConfig = signingConfigs.getByName("debug")`). The APK installs fine by
+sideloading or `adb install`, which is all you need for testing — but it cannot
+be published to Google Play, and the application ID is the template default
+`com.example.tidal`.
+
+For a publishable build you need `android/` under version control so the app ID,
+icon, label and signing config are yours rather than regenerated each run:
+
+1. Remove `android/` from `.gitignore`, run `flutter create . --platforms=android
+   --org com.yourdomain`, and commit the result.
+2. Add a `signingConfigs` block reading from `key.properties`, per
+   [Flutter's signing guide](https://docs.flutter.dev/deployment/android#signing-the-app).
+3. Store the keystore (base64) and its passwords as repository secrets, and
+   decode them into place in the workflow before `flutter build apk`.
+4. Drop the *Generate the Android runner* step from the workflow, since
+   `android/` is now committed.
+
 **Controls:** tap / click anywhere, or `Space` / `↑` / `Enter` on desktop.
 One verb, in every state: start, hop, restart.
 

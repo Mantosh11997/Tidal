@@ -1,0 +1,127 @@
+name: Build APK
+
+# Produces an installable Android APK on every push to a development branch,
+# on pull requests, and on demand from the Actions tab. The APK is uploaded as
+# a build artifact - open the run's summary page and download it from there.
+
+on:
+  push:
+    branches:
+      - main
+      - master
+      - "claude/**"
+    paths-ignore:
+      - "**.md"
+  pull_request:
+    paths-ignore:
+      - "**.md"
+  workflow_dispatch:
+
+# A newer push to the same branch cancels an in-flight build - APKs from
+# superseded commits are not worth the runner minutes.
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Pinned so a Flutter release cannot silently change the output. Bump
+  # deliberately; the project is verified against this version.
+  FLUTTER_VERSION: "3.44.9"
+
+jobs:
+  apk:
+    name: Release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # AGP 9 requires JDK 17+, and the Flutter Android template compiles
+      # against Java 17 (sourceCompatibility / jvmTarget), so match it exactly.
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Cache pub and Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.pub-cache
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-flutter-${{ env.FLUTTER_VERSION }}-${{ hashFiles('pubspec.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-flutter-${{ env.FLUTTER_VERSION }}-
+            ${{ runner.os }}-flutter-
+
+      # This repo tracks lib/ and pubspec.yaml only - the platform runners are
+      # generated, not committed (see .gitignore). Regenerating them here keeps
+      # CI honest: it builds from the same starting point a fresh clone gets.
+      #
+      # --project-name is required: the repository directory is "Tidal", and a
+      # Dart package name may not contain uppercase letters.
+      - name: Generate the Android runner
+        run: flutter create . --platforms=android --project-name tidal
+
+      # flutter create drops a boilerplate counter-app test that does not match
+      # this project and would fail the analyze/test gate below.
+      - name: Drop the generated boilerplate test
+        run: rm -f test/widget_test.dart
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze
+
+      - name: Test
+        run: flutter test
+
+      # No signing config is set up, so the Flutter template signs release
+      # builds with the debug keystore. That is installable on any device
+      # (adb install / sideload) but cannot be published to Play - see the
+      # README for how to wire in a real keystore.
+      #
+      # For smaller per-architecture APKs, add --split-per-abi; that emits
+      # app-armeabi-v7a-release.apk, app-arm64-v8a-release.apk and
+      # app-x86_64-release.apk instead of one universal APK.
+      - name: Build release APK
+        run: flutter build apk --release --build-number=${{ github.run_number }}
+
+      - name: Summarize the build
+        run: |
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          size=$(du -h "$apk" | cut -f1)
+          {
+            echo "### APK ready"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Size | $size |"
+            echo "| Commit | \`${GITHUB_SHA::7}\` |"
+            echo "| Build number | ${{ github.run_number }} |"
+            echo "| Flutter | ${{ env.FLUTTER_VERSION }} |"
+            echo ""
+            echo "Download it from the **Artifacts** section of this run."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: tidal-release-apk-${{ github.run_number }}-${{ github.sha }}
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 30

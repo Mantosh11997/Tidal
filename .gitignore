@@ -19,13 +19,24 @@ pubspec.lock
 .metadata
 generated_plugin_registrant.dart
 
-# Platform runners (regenerate with `flutter create .`)
-android/
+# Platform runners. android/ IS tracked: it carries the app label, the
+# portrait lock, the application ID, the splash colour and the R8 rules, none
+# of which survive being regenerated. The rest are generated on demand with
+# `flutter create . --platforms=...`.
 ios/
 linux/
 macos/
 windows/
 web/
+
+# Generated inside android/
+android/local.properties
+android/.gradle/
+android/app/debug/
+android/app/profile/
+android/app/release/
+android/*.iml
+android/app/*.iml
 
 # OS
 .DS_Store

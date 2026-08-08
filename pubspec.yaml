@@ -10,9 +10,13 @@ dependencies:
   flutter:
     sdk: flutter
   flame: ^1.18.0
-  # Audio is optional at runtime: every call is guarded, and AudioKit is
-  # disabled by default so the game runs with zero audio assets.
+  # Audio is optional at runtime: every call is guarded and AudioManager is
+  # disabled by default, so the game runs with zero audio assets.
   flame_audio: ^2.10.0
+  # Local persistence for the best score, best combo and settings. The only
+  # dependency added for the upgrade: there is no backend, and writing a
+  # platform-channel key/value store by hand would be strictly worse.
+  shared_preferences: ^2.3.0
 
 dev_dependencies:
   flutter_test:

@@ -67,20 +67,10 @@ jobs:
             ${{ runner.os }}-flutter-${{ env.FLUTTER_VERSION }}-
             ${{ runner.os }}-flutter-
 
-      # This repo tracks lib/ and pubspec.yaml only - the platform runners are
-      # generated, not committed (see .gitignore). Regenerating them here keeps
-      # CI honest: it builds from the same starting point a fresh clone gets.
-      #
-      # --project-name is required: the repository directory is "Tidal", and a
-      # Dart package name may not contain uppercase letters.
-      - name: Generate the Android runner
-        run: flutter create . --platforms=android --project-name tidal
-
-      # flutter create drops a boilerplate counter-app test that does not match
-      # this project and would fail the analyze/test gate below.
-      - name: Drop the generated boilerplate test
-        run: rm -f test/widget_test.dart
-
+      # android/ is committed, so there is nothing to generate: CI builds the
+      # same manifest, application ID, orientation lock, splash colour and R8
+      # rules that a local build uses. Regenerating it here would silently
+      # discard all of them.
       - name: Install dependencies
         run: flutter pub get
 
@@ -101,16 +91,22 @@ jobs:
       - name: Build release APK
         run: flutter build apk --release --build-number=${{ github.run_number }}
 
+      - name: Build App Bundle
+        run: flutter build appbundle --release --build-number=${{ github.run_number }}
+
       - name: Summarize the build
         run: |
           apk=build/app/outputs/flutter-apk/app-release.apk
+          aab=build/app/outputs/bundle/release/app-release.aab
           size=$(du -h "$apk" | cut -f1)
+          aab_size=$(du -h "$aab" | cut -f1)
           {
             echo "### APK ready"
             echo ""
             echo "| | |"
             echo "|---|---|"
-            echo "| Size | $size |"
+            echo "| APK size | $size |"
+            echo "| Bundle size | $aab_size |"
             echo "| Commit | \`${GITHUB_SHA::7}\` |"
             echo "| Build number | ${{ github.run_number }} |"
             echo "| Flutter | ${{ env.FLUTTER_VERSION }} |"
@@ -123,5 +119,13 @@ jobs:
         with:
           name: tidal-release-apk-${{ github.run_number }}-${{ github.sha }}
           path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload App Bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: tidal-release-bundle-${{ github.run_number }}-${{ github.sha }}
+          path: build/app/outputs/bundle/release/app-release.aab
           if-no-files-found: error
           retention-days: 30

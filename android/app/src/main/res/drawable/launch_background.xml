@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- The game's sky colour, so the launch screen and the first rendered
+         frame are the same shade and the transition is invisible. -->
+    <item android:drawable="@color/tidal_sky" />
+</layer-list>

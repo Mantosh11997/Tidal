@@ -1,282 +1,383 @@
 # Tidal
 
-A 2D rhythm-survival game in Flutter + [Flame](https://flame-engine.org).
+**One tap. One beat. One mistake and you're gone.**
 
-A boat rides an animated sine-wave ocean on the left third of the screen.
-Obstacles spawn **on the beat** and scroll in from the right. One tap (or the
-space bar) hops the boat. Land your taps on the beat for bonus points.
+A one-button rhythm-survival game in Flutter + [Flame](https://flame-engine.org).
 
-**It runs with zero art and zero audio assets.** Everything on screen is drawn
-in code with `Canvas`, and every audio call is optional and guarded, so
-`flutter run` works on a fresh clone. Hooks for real sprites and music are
-marked throughout — see [Adding real assets](#adding-real-assets).
+A boat rides a night ocean. Hazards arrive **on the beat**, and each beat asks
+one question: tap, or don't. Rocks and whirlpools sit on the water and must be
+hopped. Barriers hang above it and must be ducked by staying down. Tap in time
+and you build a combo; tap off it and you lose one. One hit ends the run.
+
+It runs with **zero image and zero audio assets** — everything is drawn in code
+and every audio call is optional and guarded — so `flutter run` works on a fresh
+clone. Hooks for real art and music are marked throughout.
 
 ---
 
 ## Running it
 
 ```bash
-# 1. Generate the platform runners (this repo ships lib/ + pubspec.yaml only)
-flutter create . --platforms=android,ios,web,linux,macos,windows
+# 1. Generate the non-Android platform runners (android/ is already committed)
+flutter create . --platforms=ios,web,linux,macos,windows --project-name tidal
+rm -f test/widget_test.dart      # flutter create leaves a boilerplate test
 
 # 2. Dependencies
 flutter pub get
 
 # 3. Play
-flutter run            # attached device
-flutter run -d chrome  # web
-flutter run -d macos   # or linux / windows
+flutter run                # attached Android device
+flutter run -d chrome      # web
 ```
 
-`flutter create .` is only needed once, and it does not touch `lib/` or
-overwrite `pubspec.yaml`. It does drop a boilerplate `test/widget_test.dart`
-(the counter-app test) that has nothing to do with this project — delete it.
-The generated platform folders are gitignored by default; drop those lines from
-`.gitignore` if you'd rather commit them.
+`android/` **is** tracked, because it carries the app label, the portrait lock,
+the application ID, the splash colour and the R8 keep rules — none of which survive
+being regenerated. Don't run `flutter create . --platforms=android`.
 
-Verified against Flutter 3.44.9 / Dart 3.12.2, resolving Flame 1.38.0 and
-flame_audio 2.12.2: `flutter analyze` clean, all tests green, `flutter build web`
-succeeds, and the game plays in a browser with tap and keyboard input.
-
-Tests:
+Build commands:
 
 ```bash
+flutter clean
+flutter pub get
+flutter analyze
 flutter test
+flutter build apk --release          # build/app/outputs/flutter-apk/app-release.apk
+flutter build appbundle --release    # build/app/outputs/bundle/release/app-release.aab
 ```
 
-`test/beat_clock_test.dart` covers the timing core — beats per interval,
-long-run drift, catch-up after a long frame, and tap-window measurement.
-`test/game_smoke_test.dart` boots a real game and steps a real loop through
-spawning, scoring, collisions, game over, the input lock and a clean restart,
-rendering each screen onto a throwaway canvas along the way. Neither needs a
-display or any assets.
+CI does all of the above on every push — see [Building an APK](#building-an-apk).
+
+**Controls:** tap anywhere. On desktop, `Space` / `↑` / `Enter` hop and `Esc`
+pauses.
 
 ---
 
-## Building an APK
+## The design problem, and the fix
 
-`.github/workflows/build-apk.yml` builds an installable Android APK on every
-push to `main`/`master`/`claude/**`, on pull requests, and on demand from the
-**Actions** tab (*Build APK* → *Run workflow*). Download it from the
-**Artifacts** section of the finished run — the job summary shows its size and
-the commit it came from.
+The first version of Tidal spawned obstacles on the beat and then moved them
+with `x -= speed * dt`. That makes the rhythm **decorative**: an obstacle
+created on a beat arrives at the boat at whatever moment its velocity happens to
+deliver it, so "tap on the beat" corresponds to no correct action. The timing
+bonus was a sticker on a game that wasn't a rhythm game.
 
-The workflow runs `flutter create . --platforms=android` before building,
-because this repo tracks `lib/` and `pubspec.yaml` only. That means CI builds
-from the same starting point a fresh clone gets, but it also means anything you
-customise under `android/` locally would be overwritten on the next run. It
-gates the build on `flutter analyze` and `flutter test`, and passes the run
-number as `--build-number` so successive APKs have increasing version codes.
+It also had exactly one hazard type — "hop over it" — which means the optimal
+strategy is to tap on every beat forever. No decision, no game.
 
-Locally, once you have the Android SDK and `flutter create . --platforms=android`:
+Three changes fix both, and everything else in this codebase follows from them.
 
-```bash
-flutter build apk --release                 # one universal APK
-flutter build apk --release --split-per-abi  # smaller, one per architecture
-# -> build/app/outputs/flutter-apk/app-release.apk
+### 1. Hazards are positioned by beat, not by `dt`
+
+An `Obstacle` stores the beat it spawned on and the beat it must reach the boat
+on, and each frame interpolates between them using the clock's continuous beat
+position:
+
+```dart
+progress = (clock.position - spawnBeat) / (arrivalBeat - spawnBeat)
+x        = lerp(spawnX, boatX, progress)
 ```
 
-### About signing
+Three properties fall out of that:
 
-The Flutter Android template signs release builds with the **debug keystore**
-(`signingConfig = signingConfigs.getByName("debug")`). The APK installs fine by
-sideloading or `adb install`, which is all you need for testing — but it cannot
-be published to Google Play, and the application ID is the template default
-`com.example.tidal`.
+- a hazard arrives at the boat on an exact musical instant, always;
+- frame rate cannot desynchronise it, because nothing accumulates error —
+  position is *recomputed* from the clock, not integrated;
+- a tempo change mid-flight re-times it correctly and automatically, because its
+  whole trajectory is expressed in beats.
 
-For a publishable build you need `android/` under version control so the app ID,
-icon, label and signing config are yours rather than regenerated each run:
+`test/rhythm_sync_test.dart` asserts all three, including one test that shoves
+the tempo up 40% while a hazard is in the air and one that alternates 8 ms and
+90 ms frames.
 
-1. Remove `android/` from `.gitignore`, run `flutter create . --platforms=android
-   --org com.yourdomain`, and commit the result.
-2. Add a `signingConfigs` block reading from `key.properties`, per
-   [Flutter's signing guide](https://docs.flutter.dev/deployment/android#signing-the-app).
-3. Store the keystore (base64) and its passwords as repository secrets, and
-   decode them into place in the workflow before `flutter build apk`.
-4. Drop the *Generate the Android runner* step from the workflow, since
-   `android/` is now committed.
+### 2. A hop lasts exactly one beat
 
-**Controls:** tap / click anywhere, or `Space` / `↑` / `Enter` on desktop.
-One verb, in every state: start, hop, restart.
+Gravity and launch impulse aren't constants. They're derived at the moment of
+the hop from the current beat interval — solving for an arc whose airtime is one
+beat and whose apex is `hopApex` gives `g = 8·apex/T²` and `v = 4·apex/T`. So:
+
+- a hop launched on a beat lands exactly on the next beat, which lets you hop
+  continuously in time with the music;
+- its apex falls on the half-beat — which is exactly where hazards are timed to
+  arrive (`arrivalOffsetBeats = 0.5`);
+- raising the tempo makes the boat snappier automatically, with no second table
+  of per-level physics to keep in sync.
+
+Tapping on the beat is therefore both the *musical* action and the *correct*
+action. That equivalence is the whole game.
+
+### 3. Some beats want you to hold still
+
+Overhead barriers hang in the airspace a hop passes through. On those beats,
+**not** tapping is the correct move. That is what turns a tap-as-fast-as-you-can
+toy into a game where every beat is a decision.
+
+The vertical bands are chosen so both moves are always survivable, and
+`test/rhythm_sync_test.dart` asserts the geometry directly: a resting boat clears
+a barrier, a hop at apex is caught by one, a hop at apex clears a surface hazard,
+and a resting boat is caught by one.
 
 ---
 
-## How the BPM sync works
+## Architecture
 
-This is the part worth reading. There is exactly **one clock** in the game —
-`lib/beat_clock.dart` — and everything rhythmic is a function of it. Nothing
-else measures time for itself, which is why the spawner, the HUD pulse and the
-tap bonus can never drift apart from each other.
-
-`BeatClock.update(dt)` adds `dt` to an accumulator and, each time it passes one
-beat interval (`60 / bpm` seconds), **subtracts exactly one interval** and fires
-`onBeat(beatIndex)`:
-
-```dart
-_accumulator += dt;
-while (_accumulator >= interval) {
-  _accumulator -= interval;
-  _beat++;
-  onBeat(_beat);
-}
+```
+lib/
+  main.dart                     app shell, input routing, lifecycle, safe areas
+  game/
+    tidal_game.dart             layers, state machine, run lifecycle
+    game_state.dart             GameState + Timing enums
+    game_config.dart            every tuning constant in the project
+    difficulty_manager.dart     the level ladder and its rhythm patterns
+  systems/
+    beat_clock.dart             the authoritative clock — everything reads this
+    obstacle_spawner.dart       rhythm patterns -> hazards
+    score_system.dart           score and run statistics
+    combo_system.dart           combo, multiplier, milestones
+    audio_manager.dart          optional, guarded, non-authoritative audio
+    settings_store.dart         persistence for settings and records
+    haptics.dart                optional tactile feedback
+  entities/
+    boat.dart                   the player
+    obstacle.dart               rock / whirlpool / barrier
+    effects.dart                pooled particles and floating score labels
+  environment/
+    ocean_background.dart       sky, parallax water, beat-driven swell
+  ui/
+    hud.dart                    canvas HUD: score, combo, tempo, countdown
+    widgets.dart                shared button / panel / slider kit
+    overlays/                   menu, tutorial, settings, pause, results, input
+  utils/
+    palette.dart                colours and channel tints
 ```
 
-Two details do the real work:
+### Layering
 
-- **Subtract, don't zero.** Zeroing the accumulator throws away the remainder
-  every beat, so the beat grid slides late by up to a frame each time and drifts
-  audibly within a minute. Subtracting keeps beat *N* at *N × interval* forever.
-- **`while`, not `if`.** If a frame is longer than a beat — a hitch, or the app
-  returning from the background — the clock catches up in that frame instead of
-  silently dropping beats and shifting the whole grid.
+```
+game root
+├── gameLayer          everything that shakes
+│   ├── ocean          always animating — the sea is alive behind every menu
+│   └── worldLayer     boat, hazards, effects; frozen when the run is frozen
+└── hud                never shakes
+```
 
-Everything downstream reads off it:
+Camera shake is one assignment to `gameLayer.position`. The HUD sits outside it,
+because shaking the score makes it unreadable at exactly the moment the player
+wants to read it.
 
-| Consumer | Reads | Effect |
-|---|---|---|
-| `ObstacleSpawner` | `onBeat(beat)` | `spawnPattern[(beat - 1) % length]` decides spawn vs. rest |
-| `TidalGame._hop()` | `offsetFromNearestBeat` | tap within `beatWindow` → bonus points + flash |
-| `Hud` | `beat`, `phase` | beat-grid dots and the title's pulse |
+### Pausing
 
-The spawner **never** measures time itself — it only acts inside `onBeat`. The
-level is a function of the beat index, not of wall time, so when you add music
-the level is already locked to it.
+Pausing freezes `worldLayer` and stops `BeatClock` — it does **not** call
+`pauseEngine()`. Since hazards are positioned from beat position, stopping the
+clock holds every hazard at its exact musical position and the run resumes
+seamlessly, while the ocean (outside the frozen layer) keeps moving behind the
+panel. Losing app focus pauses automatically.
+
+### State
+
+One `GameState` enum, one transition method. `TidalGame._enter` is the only place
+that touches overlays, the freeze and music, so a state can never be half
+applied — no `isPlaying` / `isPaused` / `isGameOver` booleans to fall out of sync.
+
+```
+menu ─┬─> howToPlay ─┐
+      ├─> settings ──┤
+      └──────────────┴─> countdown ─> playing ⇄ paused
+                                        │
+                                        └─> dying ─> results ─┬─> countdown
+                                                              └─> menu
+```
+
+### Canvas vs. widgets
+
+The HUD is drawn on the canvas: its values change every frame, and a widget HUD
+would mean a widget rebuild per frame in front of the game loop. Menus are
+Flutter overlays: they change rarely and need real touch targets, safe areas and
+accessibility semantics. Each layer uses the tool that suits how often it
+changes.
+
+One consequence worth knowing: the gameplay tap surface is an *overlay stacked
+below the buttons*, not a `GestureDetector` wrapping the `GameWidget`. As an
+ancestor its `onTapDown` would fire on pointer-down, before any button's `onTap`
+on pointer-up — so tapping PAUSE would also hop the boat. As a sibling below,
+the ordinary Stack hit test solves it with no flags or suppression hacks.
 
 ---
 
-## Changing the BPM
+## Tuning
 
-One constant, in `lib/config.dart`:
+Everything lives in `lib/game/game_config.dart` and
+`lib/game/difficulty_manager.dart`. Nothing else in the codebase contains a
+gameplay magic number.
+
+| Want to change | Touch |
+|---|---|
+| Starting tempo | `GameConfig.baseBpm`, and each level's `bpm` |
+| How forgiving timing is | `perfectWindowBeats`, `goodWindowBeats` (in *beats*, so they're equally forgiving at every tempo) |
+| Reaction time | each level's `leadBeats` — a far sharper dial than tempo |
+| Hop height | `hopApex` (timing is derived, so this never desyncs anything) |
+| Rhythm patterns | `DifficultyManager.levels[].patterns` — one `Slot` per beat |
+| How fast it gets hard | `barsPerLevel` |
+| Difficulty of dying | `startingLives` (ships at 1) |
+
+A pattern is one bar, one entry per beat:
 
 ```dart
-static const double bpm = 120.0;
+<Slot>[_s, _r, _o, _r]   // hop, rest, hold still, rest
 ```
 
-The beat interval, spawn cadence, HUD pulse and bonus window all derive from it.
-The looping spawn pattern lives right below — one entry per beat, `1` spawns,
-`0` rests:
+Any sequence of patterns is playable, because each beat's requirement is
+independent: a hop launched on beat *N* is over by beat *N+1*.
 
-```dart
-static const List<int> spawnPattern = <int>[1, 0, 1, 1, 0];
-```
-
-Any length works; it loops. Higher BPM means beats arrive faster, so if you push
-past ~160 you'll likely want more `0`s in the pattern, or a lower
-`baseScrollSpeed`, to keep gaps hoppable. Hop airtime is
-`2 × hopVelocity / gravity` ≈ 0.75s at the defaults, which is your budget for
-how tightly obstacles can be packed.
-
-Difficulty ramps over `difficultyRampSeconds` (45s): scroll speed climbs from
-240 to 440 px/s, and rest beats gain up to a 40% chance of spawning too — dense,
-but still on the grid. `minSpawnGap` is the floor that stops two obstacles from
-stacking.
+The ladder is six authored levels and then endless tempo scaling, capped at
+180 BPM — past a point, faster stops being harder and starts being unreadable.
 
 ---
 
 ## Adding real assets
 
-Everything currently drawn with `Canvas` has a marked hook. Grep for
-`SPRITE HOOK`, `ASSET HOOK`, `MUSIC HOOK`, and `AUDIO HOOK`.
+Grep for `SPRITE HOOK`, `ASSET HOOK`, `MUSIC HOOK`, `AUDIO HOOK`, `FONT HOOK`.
 
 ### Sprites
 
 1. Put art in `assets/images/` and uncomment the `assets:` block in
    `pubspec.yaml`, then `flutter pub get`.
-2. Load **once**, on the game (`TidalGame.onLoad`) — not per component, or
-   you'll hit the cache on every obstacle spawn:
+2. Load **once**, on the game (`TidalGame.onLoad`) — not per component, or you'll
+   hit the cache on every spawn.
+3. Render it instead of the code drawing (`Obstacle._paintRock`, `Boat._paintBoat`,
+   `OceanBackground`).
 
-   ```dart
-   // in TidalGame
-   late final Sprite rockSprite;
-
-   @override
-   Future<void> onLoad() async {
-     rockSprite = await Sprite.load('rock.png');
-     // ...
-   }
-   ```
-
-3. Render it instead of the code drawing — e.g. in `Obstacle.render`, replace
-   `_paintRock(canvas)` with `game.rockSprite.render(canvas, size: size);`.
-
-For animation, drive `stepTime` off the beat so the art dances with the track
-instead of running on its own timer:
+For animation, drive `stepTime` off the beat so art dances with the track:
 
 ```dart
-boatAnimation = SpriteAnimation.fromFrameData(
-  await images.load('boat_sheet.png'),
-  SpriteAnimationData.sequenced(
-    amount: 4,
-    stepTime: GameConfig.beatInterval / 4, // one full loop per beat
-    textureSize: Vector2(64, 48),
-  ),
-);
+SpriteAnimationData.sequenced(
+  amount: 4,
+  stepTime: GameConfig.beatInterval / 4,   // one loop per beat
+  textureSize: Vector2(64, 48),
+)
 ```
 
-The wave maths is independent of the art: `OceanBackground.surfaceYAt(x)` stays
-the contract for "where the water is", so sprites can keep riding the swell
-without touching physics or collisions.
+`OceanBackground.surfaceYAt(x)` stays the contract for "where the water is", so
+sprites keep riding the swell without touching physics or collision.
 
 ### Audio
 
-1. Put files in `assets/audio/` (`tidal_120bpm.mp3`, `hop.wav`, `hit.wav`,
-   `beat.wav`) and uncomment the `assets:` block.
-2. Set `AudioKit.enabled = true` in `main()` — the line is already there,
-   commented.
-3. Set `GameConfig.bpm` to the track's real BPM.
+1. Put files in `assets/audio/` (`tidal_theme.mp3`, `hop.wav`, `perfect.wav`,
+   `crash.wav`, `milestone.wav`, `ui_tap.wav`) and uncomment the `assets:` block.
+2. Set `AudioManager.enabled = true` in `main()` — the line is there, commented.
+3. Set each difficulty level's `bpm` to its track's real tempo.
 
-`lib/audio.dart` wraps `FlameAudio.play` / `FlameAudio.bgm.play` in try/catch and
-short-circuits when disabled, so a missing or unplayable file is silence, never
-a crash. Nothing awaits those futures on the game loop.
-
-For tight sync on a long track, re-align the clock to the audio playhead after
-starting the music:
+The important architectural point: **the game clock never waits on audio.**
+`BeatClock` advances on its own and gameplay reads it, so a missing file, a
+device that refuses an audio session, or a stuttering decoder can only ever cost
+you sound — never timing. For tight sync on a long track:
 
 ```dart
 beatClock.syncToAudio(playheadSeconds, offsetSeconds: leadingSilence);
 ```
 
-`offsetSeconds` compensates for silence at the head of the file — set it so beat
-1 lands on the track's first downbeat.
+Note the direction of authority: the clock is corrected *to* the audio, and
+gameplay always reads the clock.
+
+### Fonts
+
+`GameConfig.hudFontFamily` is the one place the canvas HUD's typeface is chosen
+(Flame's `TextPaint` has no theme to inherit from). It ships as `null`, meaning
+the platform font — Roboto on Android — which is why there's no font asset.
 
 ---
 
-## Layout
+## Building an APK
 
+`.github/workflows/build-apk.yml` runs `analyze`, `test`, then builds a release
+APK **and** an App Bundle on every push to `main`/`master`/`claude/**`, on pull
+requests, and on demand from the **Actions** tab. Download them from the
+**Artifacts** section of the finished run.
+
+The run number is passed as `--build-number`, so successive builds get
+increasing version codes.
+
+### About signing
+
+Release builds are signed with the **debug keystore**, so the APK installs by
+sideloading or `adb install` with no setup — but it can't go to Google Play.
+
+For a publishable build:
+
+1. Add a `signingConfigs` block reading from `key.properties`, per
+   [Flutter's signing guide](https://docs.flutter.dev/deployment/android#signing-the-app).
+2. Store the keystore (base64) and its passwords as repository secrets, and
+   decode them into place in the workflow before the build steps.
+3. Point `buildTypes.release.signingConfig` at it in
+   `android/app/build.gradle.kts`.
+
+### Android configuration
+
+- **Permissions: none.** No network, no analytics, no ads. The only stored data
+  is a best score, in the app's own sandbox.
+- Application ID `com.tidalgame.app`, label `Tidal`.
+- Portrait-locked in the manifest *and* in `main()` — a rotation mid-run would
+  move the waterline under a boat that is already in the air.
+- Launch screen paints the game's sky colour, so the app doesn't flash white.
+- R8 shrinking is **off**, deliberately. Flutter's Dart code is AOT-compiled and
+  untouched by R8, so shrinking only reaches the small plugin surface — a few
+  hundred KB — while a missing keep rule fails at *runtime* on a device, which a
+  build-only CI job will never catch. `android/app/proguard-rules.pro` is
+  written and ready; the three lines to enable it are commented in
+  `android/app/build.gradle.kts`. Turn them on only if you will launch the
+  resulting APK on a real device before shipping.
+- For Dart-side obfuscation use
+  `flutter build apk --release --obfuscate --split-debug-info=build/symbols`,
+  and keep the symbol directory — you need it to read any crash report.
+
+---
+
+## Tests
+
+```bash
+flutter test
 ```
-lib/
-  main.dart                       app shell; owns tap + keyboard input
-  tidal_game.dart                 FlameGame, state machine, run lifecycle
-  beat_clock.dart                 the metronome everything reads from
-  config.dart                     all tuning constants + palette
-  audio.dart                      optional, guarded audio
-  components/
-    ocean_background.dart         gradient sky + two sine-wave water layers
-    boat.dart                     player; hop physics, rides surfaceYAt
-    obstacle.dart                 rock (triangle) / whirlpool (circle)
-    obstacle_spawner.dart         beat -> obstacles
-    hud.dart                      score, lives, beat grid, menu, game over
-test/
-  beat_clock_test.dart          timing guarantees of the metronome
-  game_smoke_test.dart          drives a real game loop end to end
-```
 
-### Design notes
+54 tests, no display and no assets required.
 
-- **Flat tree, screen space.** No camera movement, so wave maths, hitboxes and
-  HUD share one coordinate system.
-- **Clean resets.** Ocean, clock, spawner and HUD are added once in `onLoad` and
-  never removed. Only the boat and obstacles are per-run, so `startGame()`
-  removes exactly those and zeroes the run counters — a restart can't inherit
-  obstacles, score or beat phase from the previous attempt.
-- **Menus are drawn, not overlaid.** The menu and game-over screens are painted
-  by `Hud` based on game state, so there is no widget tree to tear down and no
-  way to leave a stale overlay behind.
-- **One hit per obstacle.** A collision marks the obstacle `consumed` *and*
-  starts a 1.2s invulnerability window on the boat, so overlapping hitboxes in a
-  single frame cost one life, not three.
-- **Forgiving hitboxes.** Both boat and obstacle hitboxes are inset from the
-  drawn shapes. Generous collisions feel fair; pixel-exact ones feel cheap.
-- **Input at the Flutter layer.** The game exposes one verb,
-  `TidalGame.handleTap()`; `main.dart` routes tap, click and key presses into
-  it. Key handling is `KeyDownEvent`-only so a held key can't machine-gun hops.
+- **`beat_clock_test.dart`** — the clock: beats per interval, ten-minute drift,
+  catch-up after a long frame, tempo changes preserving position, timing windows
+  being equally forgiving at every tempo, and the hop-arc maths (both
+  analytically and by numerical integration).
+- **`rhythm_sync_test.dart`** — the guarantees above: hazards arriving on their
+  beat, surviving a mid-flight tempo change and a stuttering frame rate,
+  arriving on the half-beat; pattern sanity; and the hazard geometry that keeps
+  both moves survivable.
+- **`game_flow_test.dart`** — the whole loop: countdown, tap grading, combo and
+  multiplier, collision → death → results, the results input lock, pause
+  freezing both clock and world, restart hygiene over six consecutive runs,
+  level progression, safe-area layout across four aspect ratios, and the bounded
+  particle pool.
+
+---
+
+## Performance notes
+
+- **Pooled effects.** Particles and score labels are allocated once at load and
+  reused; the pools never grow. A forty-minute session costs the same memory as
+  the first bar.
+- **No per-frame allocation in `update`.** The particle field renders with one
+  reused `Paint`; tints are stored as channels rather than derived `Color`s.
+- **Text layout is cached.** Floating labels build their `Paragraph` once and
+  rebuild only when their fade crosses one of eight alpha steps — roughly eight
+  layouts per label instead of sixty a second.
+- **Bounded hazard count.** Hazards remove themselves once off-screen; the
+  spawner creates at most one per beat.
+- **The menu title pulses without re-laying-out text** — only a `Transform`
+  rebuilds per frame; the `Text` is const.
+- **Wave paths step 7 px**, smooth enough to read as a curve and cheap enough
+  for a mid-range phone.
+
+---
+
+## Known limitations
+
+- No audio or art assets ship with the game, so it is silent and code-drawn
+  until you add them. Every hook is in place and guarded.
+- Landscape is not supported. The layout scales across aspect ratios from 16:9
+  to tablet, but the game is portrait-locked by design.
+- The endless ladder past level 6 only raises tempo. New *pattern* material past
+  that point would be the highest-value thing to add next.

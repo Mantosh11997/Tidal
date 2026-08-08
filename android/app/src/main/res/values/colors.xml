@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Palette.skyTop. The launch screen paints this so the app opens straight
+         into the game's night sky instead of flashing white first. -->
+    <color name="tidal_sky">#FF060F22</color>
+</resources>

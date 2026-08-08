@@ -1,0 +1,40 @@
+name: tidal
+description: "Tidal - a 2D rhythm-survival game built with Flutter and the Flame engine."
+publish_to: "none"
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.5.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flame: ^1.18.0
+  # Audio is optional at runtime: every call is guarded, and AudioKit is
+  # disabled by default so the game runs with zero audio assets.
+  flame_audio: ^2.10.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
+
+  # ---------------------------------------------------------------------------
+  # ASSET HOOK: uncomment these once you drop real art / music into the repo.
+  # Expected layout:
+  #   assets/images/boat.png
+  #   assets/images/rock.png
+  #   assets/images/whirlpool.png
+  #   assets/audio/tidal_120bpm.mp3
+  #   assets/audio/hop.wav
+  #   assets/audio/hit.wav
+  #   assets/audio/beat.wav
+  # Flame looks under assets/images/ for Sprite.load and assets/audio/ for
+  # FlameAudio, so the directory names below are not arbitrary.
+  # ---------------------------------------------------------------------------
+  # assets:
+  #   - assets/images/
+  #   - assets/audio/
